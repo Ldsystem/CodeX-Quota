@@ -2,6 +2,8 @@
 
 # Codex Quota
 
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT"></a>
+
 A local CLI for managing multiple Codex accounts, comparing quota at a glance, and switching Codex Desktop credentials without repeating the full logout-and-login flow.
 
 Credentials stay on your machine under `~/.codex-quota/`. Codex Desktop continues to use `~/.codex/auth.json` as usual.

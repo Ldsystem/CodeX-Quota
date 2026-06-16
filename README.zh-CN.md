@@ -2,6 +2,8 @@
 
 # Codex Quota
 
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT"></a>
+
 面向多 Codex 账号的本地 CLI：一眼对比各账号配额，并在不重复完整登出/登录流程的情况下切换 Codex Desktop 凭据。
 
 凭据保存在本机 `~/.codex-quota/`；Codex Desktop 仍照常使用 `~/.codex/auth.json`。
