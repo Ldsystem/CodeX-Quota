@@ -23,6 +23,7 @@ CQ_QUOTA_USAGE_URL="${CQ_QUOTA_USAGE_URL:-https://chatgpt.com/backend-api/wham/u
 #   CQ_QUOTA_FIVE_HOUR_RESET
 #   CQ_QUOTA_WEEKLY_LEFT
 #   CQ_QUOTA_WEEKLY_RESET
+#   CQ_QUOTA_RESET_CREDITS         available rate-limit reset credits
 #   CQ_QUOTA_FETCHED_AT
 #   CQ_QUOTA_WARN_LABEL         compact non-secret label for WARN column
 #   CQ_QUOTA_USER_WARNING       optional user-facing summary line; empty when no warning
@@ -36,6 +37,7 @@ _cq_quota_reset_report() {
   CQ_QUOTA_FIVE_HOUR_RESET="-"
   CQ_QUOTA_WEEKLY_LEFT="-"
   CQ_QUOTA_WEEKLY_RESET="-"
+  CQ_QUOTA_RESET_CREDITS="-"
   CQ_QUOTA_FETCHED_AT=""
   CQ_QUOTA_WARN_LABEL=""
   CQ_QUOTA_USER_WARNING=""
@@ -187,7 +189,7 @@ _cq_quota_apply_subscription_from_id_token() {
 
 _cq_quota_apply_usage_json() {
   local body="$1"
-  local plan primary_used secondary_used primary_reset secondary_reset
+  local plan primary_used secondary_used primary_reset secondary_reset reset_credits
 
   plan="$(printf '%s' "${body}" | jq -r '.plan_type // empty' 2>/dev/null)"
   if [[ -n "${plan}" ]]; then
@@ -198,11 +200,17 @@ _cq_quota_apply_usage_json() {
   secondary_used="$(printf '%s' "${body}" | jq -r '.rate_limit.secondary_window.used_percent // empty' 2>/dev/null)"
   primary_reset="$(printf '%s' "${body}" | jq -r '.rate_limit.primary_window.reset_at // empty' 2>/dev/null)"
   secondary_reset="$(printf '%s' "${body}" | jq -r '.rate_limit.secondary_window.reset_at // empty' 2>/dev/null)"
+  reset_credits="$(printf '%s' "${body}" | jq -r '.rate_limit_reset_credits.available_count // empty' 2>/dev/null)"
 
   CQ_QUOTA_FIVE_HOUR_LEFT="$(_cq_quota_format_left_percent "${primary_used}")"
   CQ_QUOTA_WEEKLY_LEFT="$(_cq_quota_format_left_percent "${secondary_used}")"
   CQ_QUOTA_FIVE_HOUR_RESET="$(_cq_quota_format_reset_at "${primary_reset}")"
   CQ_QUOTA_WEEKLY_RESET="$(_cq_quota_format_reset_at "${secondary_reset}")"
+  if [[ -n "${reset_credits}" && "${reset_credits}" != "null" ]]; then
+    CQ_QUOTA_RESET_CREDITS="${reset_credits}"
+  else
+    CQ_QUOTA_RESET_CREDITS="-"
+  fi
 
   [[ "${CQ_QUOTA_FIVE_HOUR_LEFT}" != "-" || "${CQ_QUOTA_WEEKLY_LEFT}" != "-" ]]
 }

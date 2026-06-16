@@ -27,6 +27,7 @@ source "${_STATUS_LIB_DIR}/codex-quota-quota.sh"
 #   CQ_STATUS_FIVE_HOUR_RESET      5H RESET column
 #   CQ_STATUS_WEEKLY_LEFT          WEEKLY LEFT column
 #   CQ_STATUS_WEEKLY_RESET         WEEKLY RESET column
+#   CQ_STATUS_RESET_CREDITS        AVAIL RESET column (rate_limit_reset_credits)
 #   CQ_STATUS_WARN                 comma-separated compact warning labels
 #   CQ_STATUS_HAS_AUTH_JSON        1 when auth.json exists (maps to hasAuthJson)
 #   CQ_STATUS_HAS_ACCESS_TOKEN     1 when access token field present
@@ -47,6 +48,7 @@ _cq_status_reset_account_report() {
   CQ_STATUS_FIVE_HOUR_RESET="-"
   CQ_STATUS_WEEKLY_LEFT="-"
   CQ_STATUS_WEEKLY_RESET="-"
+  CQ_STATUS_RESET_CREDITS="-"
   CQ_STATUS_WARN=""
   CQ_STATUS_HAS_AUTH_JSON=0
   CQ_STATUS_HAS_ACCESS_TOKEN=0
@@ -245,6 +247,7 @@ cq_status_collect_account() {
   CQ_STATUS_FIVE_HOUR_RESET="${CQ_QUOTA_FIVE_HOUR_RESET:--}"
   CQ_STATUS_WEEKLY_LEFT="${CQ_QUOTA_WEEKLY_LEFT:--}"
   CQ_STATUS_WEEKLY_RESET="${CQ_QUOTA_WEEKLY_RESET:--}"
+  CQ_STATUS_RESET_CREDITS="${CQ_QUOTA_RESET_CREDITS:--}"
   _cq_status_apply_quota_warnings
   _cq_status_finalize_warnings
 
@@ -252,7 +255,7 @@ cq_status_collect_account() {
 }
 
 _cq_status_print_row() {
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "${CQ_STATUS_ACCOUNT}" \
     "${CQ_STATUS_EMAIL}" \
     "${CQ_STATUS_ACTIVE}" \
@@ -266,6 +269,7 @@ _cq_status_print_row() {
     "${CQ_STATUS_FIVE_HOUR_RESET}" \
     "${CQ_STATUS_WEEKLY_LEFT}" \
     "${CQ_STATUS_WEEKLY_RESET}" \
+    "${CQ_STATUS_RESET_CREDITS}" \
     "${CQ_STATUS_WARN}"
 }
 
@@ -288,8 +292,8 @@ cq_status_render_table() {
   fi
 
   {
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-      "ACCOUNT" "EMAIL" "ACTIVE" "MODE" "AUTH" "ACCESS" "REFRESH" "PLAN" "SUB EXPIRES" "5H LEFT" "5H RESET" "WEEKLY LEFT" "WEEKLY RESET" "WARN"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "ACCOUNT" "EMAIL" "ACTIVE" "MODE" "AUTH" "ACCESS" "REFRESH" "PLAN" "SUB EXPIRES" "5H LEFT" "5H RESET" "WEEKLY LEFT" "WEEKLY RESET" "AVAIL RESET" "WARN"
 
     while IFS= read -r account || [[ -n "${account}" ]]; do
       [[ -z "${account}" ]] && continue
