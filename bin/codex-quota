@@ -1,0 +1,360 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+LIB_DIR="${ROOT_DIR}/lib"
+
+_cq_source_modules() {
+  local module
+  local -a modules=(
+    codex-quota-common.sh
+    codex-quota-accounts.sh
+    codex-quota-auth.sh
+    codex-quota-quota.sh
+    codex-quota-status.sh
+  )
+
+  for module in "${modules[@]}"; do
+    # shellcheck source=/dev/null
+    source "${LIB_DIR}/${module}"
+  done
+}
+
+_cq_usage() {
+  cat <<'EOF'
+Usage: codex-quota <command> [options]
+
+Manage multiple Codex account profiles, switch Desktop credentials, and show
+quota status. Credentials live under ~/.codex-quota/; Desktop uses ~/.codex/auth.json.
+
+Account commands:
+
+  add <account> [--cli-isolated]
+      Register a new account name and create its profile directory.
+      Does not log in or copy credentials; run import-active or login next.
+      Default profile mode is desktop_preserving (for Codex Desktop switching).
+      --cli-isolated
+          Create a CLI-only profile. Use login/logout and 'use' with CODEX_HOME
+          isolated under this account directory.
+
+  import-active <account> [--create]
+      Copy the current ~/.codex/auth.json into the account profile without
+      logging out. Updates active.json metadata. Does not modify ~/.codex/ beyond
+      what is already there. Run after logging into the target account in Desktop
+      or CLI so auth.json reflects that account.
+      --create
+          Create the account registry entry if it does not exist yet.
+
+  activate <account> [--force]
+      Switch Codex Desktop to a stored profile by replacing only
+      ~/.codex/auth.json. Creates a mandatory timestamped backup first, syncs
+      the previous active profile when safe, and updates active.json. Reopen or
+      refresh Codex Desktop afterward to verify the account.
+      --force
+          Proceed even when the Codex Desktop app process is detected. Desktop may
+          not pick up new credentials until restart.
+
+  login <account>
+      Run 'codex login --device-auth' with CODEX_HOME set to the account
+      directory. Stores credentials only under that profile. Does not replace
+      ~/.codex/auth.json or active.json; for desktop_preserving profiles run
+      activate afterward to switch Desktop.
+
+  logout <account>
+      Run 'codex logout' under the account CODEX_HOME and remove its auth.json.
+      Does not modify ~/.codex/auth.json unless it still matches the profile copy.
+
+  delete-auth <account>
+      Delete the stored profile auth.json only. Does not call codex logout and
+      does not change ~/.codex/auth.json or Desktop workspace files.
+
+  remove <account>
+      Remove the account from the registry and delete its profile directory.
+
+  list
+      Print registered account names, one per line.
+
+  status
+      Show an adaptive table of auth state, plan, subscription expiry, 5-hour
+      and weekly quota (when available), and warnings for every account.
+
+  use <account> [-- <command...>]
+      Run a command with CODEX_HOME set to the account directory. Example:
+        codex-quota use plus_01 -- codex --help
+
+Global options:
+
+  -h, --help
+      Show this help text.
+
+Rejected options:
+
+  activate --no-backup
+      Not supported. Backup before activation is mandatory.
+
+Environment variables:
+
+  CQ_HTTP_PROXY
+      HTTP proxy for quota and token refresh requests. Default:
+      http://127.0.0.1:7897. Set to 0, off, or false to disable.
+
+  CQ_QUOTA_USAGE_URL
+      Override the Codex usage API endpoint (default: ChatGPT wham/usage).
+
+Storage paths:
+
+  ~/.codex-quota/accounts/<account>/auth.json   stored profile credentials
+  ~/.codex-quota/active.json                    last imported/activated profile
+  ~/.codex-quota/backups/                       auth.json backups before activate
+  ~/.codex/auth.json                            live Desktop/CLI credential file
+
+Reserved for future releases (not implemented):
+
+  refresh, doctor, export, rename, desktop-check, backup-active, restore-last,
+  logout-active, shell
+EOF
+}
+
+_cq_reject_future_command() {
+  local command="$1"
+  cq_error "command not implemented: ${command}" "This capability is reserved for a future release."
+  return 1
+}
+
+dispatch_add() {
+  shift
+  local name=""
+  local profile_mode="desktop_preserving"
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota add <account_name>'."
+    return 1
+  fi
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --cli-isolated)
+        profile_mode="cli_isolated"
+        shift
+        ;;
+      --*)
+        cq_error "unknown option for add: $1" "Use --cli-isolated for CLI-isolated profiles or omit for desktop_preserving."
+        return 1
+        ;;
+      *)
+        if [[ -n "${name}" ]]; then
+          cq_error "unexpected argument for add: $1" "Run 'codex-quota add <account_name>'."
+          return 1
+        fi
+        name="$1"
+        shift
+        ;;
+    esac
+  done
+
+  if [[ -z "${name}" ]]; then
+    cq_error "missing account name" "Run 'codex-quota add <account_name>'."
+    return 1
+  fi
+
+  cq_account_add "${name}" "${profile_mode}"
+}
+
+dispatch_import_active() {
+  shift
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota import-active <account_name>'."
+    return 1
+  fi
+
+  local account="$1"
+  shift
+  cq_auth_import_active "${account}" "$@"
+}
+
+dispatch_activate() {
+  shift
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota activate <account_name>'."
+    return 1
+  fi
+
+  local account="$1"
+  shift
+  local arg
+
+  for arg in "$@"; do
+    if [[ "${arg}" == "--no-backup" ]]; then
+      cq_error "activate does not support --no-backup" "Backup is mandatory before activation; ensure ${CQ_BACKUPS_DIR} is writable."
+      return 1
+    fi
+  done
+
+  cq_auth_activate "${account}" "$@"
+}
+
+dispatch_login() {
+  shift
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota login <account_name>'."
+    return 1
+  fi
+
+  if [[ $# -gt 1 ]]; then
+    cq_error "unexpected arguments for login" "Run 'codex-quota login <account_name>'."
+    return 1
+  fi
+
+  cq_auth_login "$1"
+}
+
+dispatch_logout() {
+  shift
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota logout <account_name>'."
+    return 1
+  fi
+
+  if [[ $# -gt 1 ]]; then
+    cq_error "unexpected arguments for logout" "Run 'codex-quota logout <account_name>'."
+    return 1
+  fi
+
+  cq_auth_logout "$1"
+}
+
+dispatch_delete_auth() {
+  shift
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota delete-auth <account_name>'."
+    return 1
+  fi
+
+  if [[ $# -gt 1 ]]; then
+    cq_error "unexpected arguments for delete-auth" "Run 'codex-quota delete-auth <account_name>'."
+    return 1
+  fi
+
+  cq_auth_delete_stored_auth "$1"
+}
+
+dispatch_remove() {
+  shift
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota remove <account_name>'."
+    return 1
+  fi
+
+  if [[ $# -gt 1 ]]; then
+    cq_error "unexpected arguments for remove" "Run 'codex-quota remove <account_name>'."
+    return 1
+  fi
+
+  cq_account_remove "$1"
+}
+
+dispatch_list() {
+  if [[ $# -gt 1 ]]; then
+    cq_error "unexpected arguments for list" "Run 'codex-quota list'."
+    return 1
+  fi
+
+  cq_account_list
+}
+
+dispatch_status() {
+  if [[ $# -gt 1 ]]; then
+    cq_error "unexpected arguments for status" "Run 'codex-quota status'."
+    return 1
+  fi
+
+  cq_status_command
+}
+
+dispatch_use() {
+  shift
+
+  if [[ $# -eq 0 ]]; then
+    cq_error "missing account name" "Run 'codex-quota use <account_name> [-- <command...]'."
+    return 1
+  fi
+
+  local account="$1"
+  shift
+
+  if [[ $# -gt 0 && "$1" == "--" ]]; then
+    shift
+  fi
+
+  cq_auth_use "${account}" "$@"
+}
+
+main() {
+  local command="${1:-}" rc=0
+
+  _cq_source_modules
+
+  if [[ -z "${command}" ]]; then
+    cq_error "missing command" "Run 'codex-quota --help' for usage."
+    _cq_usage >&2
+    return 1
+  fi
+
+  case "${command}" in
+    --help|-h)
+      _cq_usage
+      return 0
+      ;;
+    add)
+      dispatch_add "$@" || rc=$?
+      ;;
+    import-active)
+      dispatch_import_active "$@" || rc=$?
+      ;;
+    activate)
+      dispatch_activate "$@" || rc=$?
+      ;;
+    login)
+      dispatch_login "$@" || rc=$?
+      ;;
+    logout)
+      dispatch_logout "$@" || rc=$?
+      ;;
+    delete-auth)
+      dispatch_delete_auth "$@" || rc=$?
+      ;;
+    remove)
+      dispatch_remove "$@" || rc=$?
+      ;;
+    list)
+      dispatch_list "$@" || rc=$?
+      ;;
+    status)
+      dispatch_status "$@" || rc=$?
+      ;;
+    use)
+      dispatch_use "$@" || rc=$?
+      ;;
+    restore-last|logout-active|refresh|doctor|export|rename|desktop-check|backup-active|shell)
+      _cq_reject_future_command "${command}" || rc=$?
+      ;;
+    *)
+      cq_error "unknown command" "Run 'codex-quota --help' for usage."
+      rc=1
+      ;;
+  esac
+
+  return "${rc}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+  exit $?
+fi
