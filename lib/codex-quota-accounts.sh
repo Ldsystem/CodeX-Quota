@@ -200,6 +200,74 @@ EOF
   return 0
 }
 
+_cq_email_from_auth_path() {
+  local auth_path="$1"
+
+  jq -r '
+    (.email? // .tokens.email?)
+    // (
+      (.id_token? // .idToken? // .tokens.id_token? // .tokens.idToken?)
+      | select(. != null and (. | type == "string") and length > 0)
+      | split(".")[1]
+      | @base64d
+      | fromjson
+      | .email?
+    )
+    | select(. != null and (. | type == "string") and length > 0)
+  ' "${auth_path}" 2>/dev/null
+}
+
+# cq_profile_read_email <account>
+# Read stored email from profile.json; prints "-" when unavailable.
+cq_profile_read_email() {
+  local name="$1"
+  local profile_path email=""
+
+  profile_path="$(cq_profile_path "${name}")" || return 1
+
+  if [[ ! -f "${profile_path}" ]]; then
+    printf '-'
+    return 0
+  fi
+
+  if cq_require_command jq; then
+    email="$(jq -r '.email // empty' "${profile_path}" 2>/dev/null)"
+  fi
+
+  if [[ -n "${email}" ]]; then
+    printf '%s' "${email}"
+  else
+    printf '-'
+  fi
+}
+
+# cq_profile_sync_email_from_auth <account>
+# Copy email from profile auth.json id_token into profile.json when available.
+cq_profile_sync_email_from_auth() {
+  local name="$1"
+  local auth_path profile_path email updated
+
+  auth_path="$(_cq_account_auth_path "${name}")"
+  profile_path="$(cq_profile_path "${name}")" || return 1
+
+  [[ -f "${auth_path}" && -f "${profile_path}" ]] || return 0
+
+  if ! cq_require_command jq; then
+    return 0
+  fi
+
+  email="$(_cq_email_from_auth_path "${auth_path}")"
+  [[ -n "${email}" ]] || return 0
+
+  updated="$(jq -c --arg email "${email}" '.email = $email' "${profile_path}" 2>/dev/null)" || return 1
+
+  if ! cq_write_json_atomic "${profile_path}" "${updated}"; then
+    return 1
+  fi
+
+  return 0
+}
+
 cq_account_add() {
   local name="$1"
   local profile_mode="${2:-desktop_preserving}"

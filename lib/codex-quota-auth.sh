@@ -21,6 +21,14 @@ _cq_profile_read_mode() {
     return 1
   fi
 
+  if cq_require_command jq; then
+    mode="$(jq -r '.profileMode // empty' "${profile_path}" 2>/dev/null)"
+    if [[ -n "${mode}" ]]; then
+      printf '%s' "${mode}"
+      return 0
+    fi
+  fi
+
   while IFS= read -r line || [[ -n "${line}" ]]; do
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
@@ -330,6 +338,8 @@ cq_auth_import_active() {
     return 1
   fi
 
+  cq_profile_sync_email_from_auth "${account}" >/dev/null 2>&1 || true
+
   if ! cq_active_write "${account}" "import-active" "${profile_mode}"; then
     return 1
   fi
@@ -521,6 +531,7 @@ cq_auth_login() {
   fi
 
   cq_ensure_file_mode "${account_dir}/auth.json" 600
+  cq_profile_sync_email_from_auth "${account}" >/dev/null 2>&1 || true
 
   printf 'Login completed for account: %s\n' "${account}"
   if [[ "$(_cq_profile_read_mode "${account}")" == "desktop_preserving" ]]; then

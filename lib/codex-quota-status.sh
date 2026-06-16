@@ -15,6 +15,7 @@ source "${_STATUS_LIB_DIR}/codex-quota-quota.sh"
 
 # Per-account report globals set by cq_status_collect_account (normalized auth facts):
 #   CQ_STATUS_ACCOUNT              account name
+#   CQ_STATUS_EMAIL                email from profile.json
 #   CQ_STATUS_MODE                 desktop_preserving | cli_isolated | -
 #   CQ_STATUS_ACTIVE               yes | no | ?
 #   CQ_STATUS_AUTH                 yes | no (compact authenticated column)
@@ -34,6 +35,7 @@ source "${_STATUS_LIB_DIR}/codex-quota-quota.sh"
 
 _cq_status_reset_account_report() {
   CQ_STATUS_ACCOUNT=""
+  CQ_STATUS_EMAIL="-"
   CQ_STATUS_MODE="-"
   CQ_STATUS_ACTIVE="no"
   CQ_STATUS_AUTH="no"
@@ -61,6 +63,14 @@ _cq_status_read_profile_mode() {
 
   if [[ ! -f "${profile_path}" ]]; then
     return 1
+  fi
+
+  if cq_require_command jq; then
+    mode="$(jq -r '.profileMode // empty' "${profile_path}" 2>/dev/null)"
+    if [[ -n "${mode}" ]]; then
+      printf '%s' "${mode}"
+      return 0
+    fi
   fi
 
   while IFS= read -r line || [[ -n "${line}" ]]; do
@@ -193,6 +203,9 @@ cq_status_collect_account() {
   _cq_status_reset_account_report
   CQ_STATUS_ACCOUNT="${account}"
 
+  cq_profile_sync_email_from_auth "${account}" >/dev/null 2>&1 || true
+  CQ_STATUS_EMAIL="$(cq_profile_read_email "${account}")"
+
   profile_mode="$(_cq_status_read_profile_mode "${account}" 2>/dev/null || true)"
   if [[ -n "${profile_mode}" ]]; then
     CQ_STATUS_MODE="${profile_mode}"
@@ -239,8 +252,9 @@ cq_status_collect_account() {
 }
 
 _cq_status_print_row() {
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "${CQ_STATUS_ACCOUNT}" \
+    "${CQ_STATUS_EMAIL}" \
     "${CQ_STATUS_ACTIVE}" \
     "${CQ_STATUS_MODE}" \
     "${CQ_STATUS_AUTH}" \
@@ -274,8 +288,8 @@ cq_status_render_table() {
   fi
 
   {
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-      "ACCOUNT" "ACTIVE" "MODE" "AUTH" "ACCESS" "REFRESH" "PLAN" "SUB EXPIRES" "5H LEFT" "5H RESET" "WEEKLY LEFT" "WEEKLY RESET" "WARN"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "ACCOUNT" "EMAIL" "ACTIVE" "MODE" "AUTH" "ACCESS" "REFRESH" "PLAN" "SUB EXPIRES" "5H LEFT" "5H RESET" "WEEKLY LEFT" "WEEKLY RESET" "WARN"
 
     while IFS= read -r account || [[ -n "${account}" ]]; do
       [[ -z "${account}" ]] && continue
